@@ -1,7 +1,7 @@
-const { tagValue } = require('./camera-client')
+import { tagValue } from './camera-client.js'
 
 // Protocol request types mapped by njfdev/liblumix. Values are camera-dependent.
-const SETTINGS = [
+export const SETTINGS = [
 	{ id: 'iso', name: 'ISO' },
 	{ id: 'focal', name: 'Aperture' },
 	{ id: 'shtrspeed', name: 'Shutter Speed' },
@@ -29,7 +29,7 @@ function attributes(text) {
 	return result
 }
 
-function parseMenuChoices(xml) {
+export function parseMenuChoices(xml) {
 	const titles = Object.create(null)
 	const english = /<language\b[^>]*code=["']en["'][^>]*>([\s\S]*?)<\/language>/i.exec(xml)
 	for (const match of (english ? english[1] : xml).matchAll(/<title\b([^>]*)>([^<]*)<\/title>/gi)) {
@@ -51,7 +51,7 @@ function parseMenuChoices(xml) {
 	return result
 }
 
-function nextIsoChoice(choices, current, direction) {
+export function nextIsoChoice(choices, current, direction) {
 	if (direction !== 1 && direction !== -1) throw new Error('ISO direction must be up or down')
 	const numeric = (choices || [])
 		.filter((choice) => /^\d+$/.test(choice.id) && Number(choice.id) > 0 && Number.isFinite(Number(choice.id)))
@@ -68,38 +68,8 @@ function nextIsoChoice(choices, current, direction) {
 	return next ? next.id : null
 }
 
-function parseSettingValue(xml, type) {
+export function parseSettingValue(xml, type) {
 	const node = /<settingvalue\b([^>]*)>/i.exec(xml)
 	const attr = node ? attributes(node[1]) : {}
 	return attr[type] !== undefined ? attr[type] : tagValue(xml, type) || null
 }
-
-const STATE_FIELDS = {
-	battery_level: 'batt',
-	battery_percent: 'batt_per',
-	camera_mode: 'cammode',
-	video_remaining: 'video_remaincapacity',
-	recording_elapsed: 'progress_time',
-	temperature: 'temperature',
-	card1_status: 'sdcardstatus',
-	card2_status: 'sd2_cardstatus',
-	card1_full: 'sd_full',
-	card2_full: 'sd2_full',
-	active_card: 'current_sd',
-	card1_access: 'sd_access',
-	card2_access: 'sd2_access',
-	warning_display: 'warn_disp',
-}
-
-function parseTelemetry(xml) {
-	const values = {}
-	for (const [id, tag] of Object.entries(STATE_FIELDS)) {
-		const value = tagValue(xml, tag)
-		values[id] = value || 'Unknown'
-	}
-	const percent = Number(values.battery_percent)
-	if (!Number.isFinite(percent) || percent < 0 || percent > 100) values.battery_percent = 'Unknown'
-	return values
-}
-
-module.exports = { SETTINGS, STATE_FIELDS, parseMenuChoices, parseSettingValue, parseTelemetry, nextIsoChoice }

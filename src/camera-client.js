@@ -1,4 +1,7 @@
-const http = require('http')
+import http from 'node:http'
+
+// Stands in for the session id of cameras that don't use sessions
+const NO_SESSION = '(no session)'
 
 function delay(ms) {
 	return new Promise(function (resolve) {
@@ -6,7 +9,7 @@ function delay(ms) {
 	})
 }
 
-function tagValue(xml, tag) {
+export function tagValue(xml, tag) {
 	const expression = new RegExp(
 		'<(?:[A-Za-z0-9_-]+:)?' + tag + '(?:\\s[^>]*)?>([^<]*)</(?:[A-Za-z0-9_-]+:)?' + tag + '>',
 		'i',
@@ -15,7 +18,7 @@ function tagValue(xml, tag) {
 	return match ? match[1].trim() : ''
 }
 
-function cameraResult(xml) {
+export function cameraResult(xml) {
 	return tagValue(xml, 'result')
 }
 
@@ -28,31 +31,25 @@ function logHeaders(headers) {
 }
 
 function logBody(body, query, client) {
-	let safe = body.replace(/(<(?:[\w-]+:)?(?:UDN|serialNumber|sessionId|session_id)\b[^>]*>)[\s\S]*?(<\/[^>]+>)/gi, '$1[redacted]$2')
+	let safe = body.replace(
+		/(<(?:[\w-]+:)?(?:UDN|serialNumber|sessionId|session_id)\b[^>]*>)[\s\S]*?(<\/[^>]+>)/gi,
+		'$1[redacted]$2',
+	)
 	// Access confirmation is a comma-separated reply whose last field is the new session.
 	if (query.get('type') === 'req_acc_e' && /^ok,/i.test(safe.trim())) {
 		safe = safe.replace(/,[^,]*$/, ',[redacted]')
 	}
-	for (const secret of [client.sessionId, client.deviceInfo && client.deviceInfo.udn, client.deviceInfo && client.deviceInfo.serialNumber]) {
+	for (const secret of [
+		client.sessionId,
+		client.deviceInfo && client.deviceInfo.udn,
+		client.deviceInfo && client.deviceInfo.serialNumber,
+	]) {
 		if (secret) safe = safe.split(secret).join('[redacted]')
 	}
 	return safe
 }
 
-function parseRecordingState(xml) {
-	const tags = ['rec', 'recording', 'recording_state', 'video_rec', 'video_recording', 'movie_rec']
-
-	for (let index = 0; index < tags.length; index++) {
-		const value = tagValue(xml, tags[index]).toLowerCase()
-		if (!value) continue
-		if (['on', 'start', 'started', 'recording', 'rec', '1', 'true'].indexOf(value) !== -1) return true
-		if (['off', 'stop', 'stopped', 'standby', '0', 'false'].indexOf(value) !== -1) return false
-	}
-
-	return null
-}
-
-class LumixCameraClient {
+export class LumixCameraClient {
 	constructor(options) {
 		options = options || {}
 		this.host = options.host || ''
@@ -93,7 +90,12 @@ class LumixCameraClient {
 			const requestHeaders = Object.assign({ Connection: 'close' }, headers || {})
 			// Describe the operation without logging pairing values or session credentials.
 			const query = new URLSearchParams(path.split('?')[1] || '')
-			const operation = port === 60606 ? 'discovery' : [query.get('mode'), query.get('type'), query.get('mode') === 'camcmd' ? query.get('value') : null].filter(Boolean).join('/')
+			const operation =
+				port === 60606
+					? 'discovery'
+					: [query.get('mode'), query.get('type'), query.get('mode') === 'camcmd' ? query.get('value') : null]
+							.filter(Boolean)
+							.join('/')
 			const safeQuery = new URLSearchParams(query)
 			if (query.get('mode') === 'accctrl') {
 				for (const name of ['value', 'value2']) if (safeQuery.has(name)) safeQuery.set(name, '[redacted]')
@@ -101,7 +103,18 @@ class LumixCameraClient {
 			const safePath = path.split('?')[0] + (safeQuery.size ? '?' + safeQuery.toString() : '')
 			const requestId = ++self._requestNumber
 			const prefix = 'HTTP #' + requestId + ' '
-			self.log(prefix + 'REQUEST GET http://' + self.host + ':' + port + safePath + '; timeout=' + (timeout || self.timeout) + 'ms; headers=' + JSON.stringify(logHeaders(requestHeaders)))
+			self.log(
+				prefix +
+					'REQUEST GET http://' +
+					self.host +
+					':' +
+					port +
+					safePath +
+					'; timeout=' +
+					(timeout || self.timeout) +
+					'ms; headers=' +
+					JSON.stringify(logHeaders(requestHeaders)),
+			)
 			const started = Date.now()
 			let phase = 'waiting for response headers'
 			let receivedBytes = 0
@@ -112,13 +125,30 @@ class LumixCameraClient {
 				if (settled) return
 				settled = true
 				clearTimeout(deadline)
-				const timing = operation + ' after ' + (Date.now() - started) + 'ms; ' + phase + '; received ' + receivedBytes + ' bytes'
+				const timing =
+					operation + ' after ' + (Date.now() - started) + 'ms; ' + phase + '; received ' + receivedBytes + ' bytes'
 				if (error) {
 					error.message += ' [' + timing + ']'
-					self.log(prefix + (signal && signal.aborted ? 'CANCELLED ' : 'FAILED ') + error.message + '; partialBody=' + JSON.stringify(logBody(body, query, self)))
+					self.log(
+						prefix +
+							(signal && signal.aborted ? 'CANCELLED ' : 'FAILED ') +
+							error.message +
+							'; partialBody=' +
+							JSON.stringify(logBody(body, query, self)),
+					)
 					reject(error)
 				} else {
-					self.log(prefix + 'RESPONSE HTTP ' + response.statusCode + ' ' + timing + '; result=' + (cameraResult(response.body) || 'non-XML') + '; body=' + JSON.stringify(logBody(response.body, query, self)))
+					self.log(
+						prefix +
+							'RESPONSE HTTP ' +
+							response.statusCode +
+							' ' +
+							timing +
+							'; result=' +
+							(cameraResult(response.body) || 'non-XML') +
+							'; body=' +
+							JSON.stringify(logBody(response.body, query, self)),
+					)
 					resolve(response)
 				}
 			}
@@ -134,7 +164,15 @@ class LumixCameraClient {
 				},
 				function (response) {
 					phase = 'HTTP ' + response.statusCode + ', waiting for response end'
-					self.log(prefix + 'HEADERS after ' + (Date.now() - started) + 'ms; status=' + response.statusCode + '; headers=' + JSON.stringify(logHeaders(response.headers)))
+					self.log(
+						prefix +
+							'HEADERS after ' +
+							(Date.now() - started) +
+							'ms; status=' +
+							response.statusCode +
+							'; headers=' +
+							JSON.stringify(logHeaders(response.headers)),
+					)
 					response.setEncoding('utf8')
 					response.on('data', function (chunk) {
 						body += chunk
@@ -144,15 +182,21 @@ class LumixCameraClient {
 						phase = 'response complete'
 						finish(null, { statusCode: response.statusCode, body: body, headers: response.headers })
 					})
-					response.on('error', function (error) { finish(error) })
-					response.on('aborted', function () { finish(new Error('Camera response aborted')) })
+					response.on('error', function (error) {
+						finish(error)
+					})
+					response.on('aborted', function () {
+						finish(new Error('Camera response aborted'))
+					})
 				},
 			)
 
 			request.on('timeout', function () {
 				request.destroy(new Error('Camera request timed out'))
 			})
-			request.on('error', function (error) { finish(error) })
+			request.on('error', function (error) {
+				finish(error)
+			})
 			// Socket inactivity timeouts do not bound DNS, connection setup, or a slow response.
 			deadline = setTimeout(function () {
 				request.destroy(new Error('Camera request deadline exceeded'))
@@ -169,12 +213,14 @@ class LumixCameraClient {
 	async _camRequest(query, includeSession, timeout, signal) {
 		if (this._closed) throw new Error('Camera client has been disconnected')
 		const headers = {}
-		if (includeSession && this.sessionId) headers['X-SESSION_ID'] = this.sessionId
+		if (includeSession && this.sessionId && this.sessionId !== NO_SESSION) headers['X-SESSION_ID'] = this.sessionId
 		const response = await this._request(80, '/cam.cgi?' + query, headers, timeout, signal)
 		if (cameraResult(response.body) === 'err_busy' || this.safetyStopped) {
-			const error = new Error(this.safetyStopped
-				? 'Camera traffic stopped after consecutive busy heartbeats. Recover the camera, then disable and enable the module to resume.'
-				: 'Camera returned err_busy')
+			const error = new Error(
+				this.safetyStopped
+					? 'Camera traffic stopped after consecutive busy heartbeats. Recover the camera, then disable and enable the module to resume.'
+					: 'Camera returned err_busy',
+			)
 			error.cameraResult = 'err_busy'
 			throw error
 		}
@@ -218,6 +264,14 @@ class LumixCameraClient {
 			const udn = self.deviceInfo.udn
 
 			const accessStart = await self._camRequest('mode=accctrl&type=req_acc_g', false, self.connectionTimeout)
+			// Older cameras don't know this request and accept commands without a session
+			const accessResult = cameraResult(accessStart.body)
+			if (accessStart.statusCode === 404 || (accessResult.startsWith('err_') && accessResult !== 'err_reject')) {
+				self.log('Handshake: camera does not support sessions')
+				self.sessionId = NO_SESSION
+				await self._camRequest('mode=camcmd&value=recmode', false, self.timeout)
+				return self.deviceInfo
+			}
 			self._assertHttpOk(accessStart, 'Camera access request')
 
 			const encodedUdn = Buffer.from(udn, 'utf8').toString('hex')
@@ -262,7 +316,8 @@ class LumixCameraClient {
 			self.log('Handshake: establishing shooting mode')
 			const recMode = await self._camRequest('mode=camcmd&value=recmode', true, self.timeout)
 			self._assertHttpOk(recMode, 'Shooting mode setup')
-			if (cameraResult(recMode.body) !== 'ok') throw new Error('Camera rejected shooting mode: ' + cameraResult(recMode.body))
+			if (cameraResult(recMode.body) !== 'ok')
+				throw new Error('Camera rejected shooting mode: ' + cameraResult(recMode.body))
 
 			return self.deviceInfo
 		})()
@@ -281,7 +336,9 @@ class LumixCameraClient {
 	command(query, retryAccess, timeout, acceptedResults) {
 		const recording = query === 'mode=camcmd&value=video_recstart' || query === 'mode=camcmd&value=video_recstop'
 		if (recording && this._pendingRecordingCommands.has(query)) {
-			return Promise.reject(new Error('Duplicate recording request ignored: the same command is still awaiting a reply'))
+			return Promise.reject(
+				new Error('Duplicate recording request ignored: the same command is still awaiting a reply'),
+			)
 		}
 		if (recording) this._pendingRecordingCommands.add(query)
 		return this._command(query, retryAccess, timeout, acceptedResults).finally(() => {
@@ -311,10 +368,6 @@ class LumixCameraClient {
 		return response.body
 	}
 
-	getState() {
-		return this.command('mode=getstate', true, this.stateTimeout)
-	}
-
 	async heartbeat() {
 		if (this._closed || this._connecting || this._heartbeatControllers.size > 0 || !this.sessionId) return null
 		const controller = new AbortController()
@@ -336,7 +389,8 @@ class LumixCameraClient {
 				if (this._busyHeartbeats >= 3) {
 					this.safetyStopped = true
 					this.disconnect()
-					error.message = 'Camera returned err_busy on 3 consecutive heartbeats; traffic stopped. Recover the camera, then disable and enable the module to resume.'
+					error.message =
+						'Camera returned err_busy on 3 consecutive heartbeats; traffic stopped. Recover the camera, then disable and enable the module to resume.'
 				}
 				throw error
 			}
@@ -354,11 +408,4 @@ class LumixCameraClient {
 		this.sessionId = ''
 		this.deviceInfo = null
 	}
-}
-
-module.exports = {
-	LumixCameraClient: LumixCameraClient,
-	cameraResult: cameraResult,
-	parseRecordingState: parseRecordingState,
-	tagValue: tagValue,
 }

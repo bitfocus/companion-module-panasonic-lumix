@@ -1,5 +1,6 @@
 node_modules/
-pkg/
-.yarn/install-state.gz
-.DS_Store
-*.tgz
+package-lock.json
+/pkg
+/*.tgz
+DEBUG-*
+/.yarn

@@ -1,9 +1,10 @@
-const assert = require('node:assert/strict')
-const test = require('node:test')
-const { LumixCameraClient, cameraResult, parseRecordingState } = require('../src/camera-client')
-const actions = require('../src/actions')
-const http = require('node:http')
-const { EventEmitter } = require('node:events')
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import LumixInstance from '../src/main.js'
+import { LumixCameraClient, cameraResult } from '../src/camera-client.js'
+import { UpdateActions as actions } from '../src/actions.js'
+import http from 'node:http'
+import { EventEmitter } from 'node:events'
 
 test('HTTP traces include request and response details without session credentials', async function (t) {
 	const logs = []
@@ -14,7 +15,11 @@ test('HTTP traces include request and response details without session credentia
 		process.nextTick(function () {
 			const response = new EventEmitter()
 			response.statusCode = 200
-			response.headers = { 'content-type': 'text/plain', 'x-session_id': 'header-secret', 'set-cookie': 'cookie-secret' }
+			response.headers = {
+				'content-type': 'text/plain',
+				'x-session_id': 'header-secret',
+				'set-cookie': 'cookie-secret',
+			}
 			response.setEncoding = function () {}
 			callback(response)
 			response.emit('data', 'ok,camera-name,new-session-secret')
@@ -22,7 +27,10 @@ test('HTTP traces include request and response details without session credentia
 		})
 		return request
 	})
-	const response = await client._request(80, '/cam.cgi?mode=accctrl&type=req_acc_e&value=encoded-udn&value2=encoded-name')
+	const response = await client._request(
+		80,
+		'/cam.cgi?mode=accctrl&type=req_acc_e&value=encoded-udn&value2=encoded-name',
+	)
 	assert.equal(response.body, 'ok,camera-name,new-session-secret')
 	assert.equal(logs.length, 3)
 	assert.match(logs[0], /HTTP #1 REQUEST GET.*req_acc_e.*timeout=15000ms/)
@@ -56,11 +64,8 @@ test('HTTP failure traces include partial responses and redact discovery identif
 	assert.ok(!logs.join('\n').includes('private-serial'))
 })
 
-test('parses camera replies and recording state', function () {
+test('parses camera replies', function () {
 	assert.equal(cameraResult('<camrply><result>ok</result></camrply>'), 'ok')
-	assert.equal(parseRecordingState('<camrply><state><rec>on</rec></state></camrply>'), true)
-	assert.equal(parseRecordingState('<camrply><state><video_rec>off</video_rec></state></camrply>'), false)
-	assert.equal(parseRecordingState('<camrply><state><cammode>rec</cammode></state></camrply>'), null)
 })
 
 test('record actions use their instance and only update state after command success', async function () {
@@ -85,10 +90,7 @@ test('record actions use their instance and only update state after command succ
 	assert.equal(definitions.recordingStop.callback(), undefined)
 	await new Promise((resolve) => setImmediate(resolve))
 
-	assert.deepEqual(commands, [
-		'mode=camcmd&value=video_recstart',
-		'mode=camcmd&value=video_recstop',
-	])
+	assert.deepEqual(commands, ['mode=camcmd&value=video_recstart', 'mode=camcmd&value=video_recstop'])
 	assert.deepEqual(states, [true, false])
 })
 
@@ -97,13 +99,22 @@ test('background recording action waits for success and recovers from a failure'
 	const logs = []
 	let rejectStart
 	const instance = {
-		setActionDefinitions(value) { this.actionDefinitions = value },
+		setActionDefinitions(value) {
+			this.actionDefinitions = value
+		},
 		sendCommand(command) {
-			if (command.includes('video_recstart')) return new Promise((_resolve, reject) => { rejectStart = reject })
+			if (command.includes('video_recstart'))
+				return new Promise((_resolve, reject) => {
+					rejectStart = reject
+				})
 			return Promise.resolve()
 		},
-		setRecordingState(state) { states.push(state) },
-		log(level, message) { logs.push({ level, message }) },
+		setRecordingState(state) {
+			states.push(state)
+		},
+		log(level, message) {
+			logs.push({ level, message })
+		},
 	}
 	actions(instance)
 	assert.equal(instance.actionDefinitions.recordingStart.callback(), undefined)
@@ -118,15 +129,22 @@ test('background recording action waits for success and recovers from a failure'
 	assert.ok(logs.some((entry) => entry.level === 'error' && entry.message.includes('Camera stopped responding')))
 })
 
-test('getstate test migrates old PA settings to enabled at 1s and can be disabled', async function () {
-	const LumixInstance = require('../src/main')
+test('version 1 intervals are ignored and the keep-alive can be disabled', async function () {
 	const config = LumixInstance.prototype.normalizeConfig({ host: 'camera.test', interval: 10000 })
 	assert.equal(config.enableStatePolling, true)
 	assert.equal(config.interval, 1000)
-	const disabled = LumixInstance.prototype.normalizeConfig({ host: 'camera.test', interval: 10000, enableStatePolling: false })
+	const disabled = LumixInstance.prototype.normalizeConfig({
+		host: 'camera.test',
+		interval: 10000,
+		enableStatePolling: false,
+	})
 	const instance = {
 		config: disabled,
-		camera: { heartbeat() { throw new Error('Heartbeat should not be sent') } },
+		camera: {
+			heartbeat() {
+				throw new Error('Heartbeat should not be sent')
+			},
+		},
 		pollInFlight: false,
 	}
 	await LumixInstance.prototype.pollCameraState.call(instance)
@@ -143,15 +161,25 @@ test('commands wait for controller confirmation; failed pairing cannot leak its 
 			if (path === '/Lumix/Server0/ddd') return { statusCode: 200, body: '<UDN>uuid:test-camera</UDN>' }
 			if (path.includes('req_acc_g')) return { statusCode: 200, body: 'ok' }
 			if (path.includes('req_acc_e')) return { statusCode: 200, body: 'ok,camera,remote,open,provisional-session' }
-			if (path.includes('device_name')) return new Promise((resolve, reject) => { resolveName = resolve; rejectName = reject })
+			if (path.includes('device_name'))
+				return new Promise((resolve, reject) => {
+					resolveName = resolve
+					rejectName = reject
+				})
 			return { statusCode: 200, body: '<result>ok</result>' }
 		}
 		const pairing = client.connect()
-		const pairingOutcome = pairing.then(() => null, (error) => error)
+		const pairingOutcome = pairing.then(
+			() => null,
+			(error) => error,
+		)
 		await new Promise((resolve) => setImmediate(resolve))
 		assert.equal(client.sessionId, 'provisional-session')
 		const command = client.command('mode=camcmd&value=video_recstart')
-		const commandOutcome = command.then(() => null, (error) => error)
+		const commandOutcome = command.then(
+			() => null,
+			(error) => error,
+		)
 		await new Promise((resolve) => setImmediate(resolve))
 		assert.ok(!requests.some((path) => path.includes('video_recstart')))
 		if (fail) rejectName(new Error('Name confirmation timed out'))
@@ -173,14 +201,18 @@ test('commands wait for controller confirmation; failed pairing cannot leak its 
 })
 
 test('stale reconnect timer cannot replace an established session', function (t) {
-	const LumixInstance = require('../src/main')
 	let retry
-	t.mock.method(global, 'setTimeout', function (callback) { retry = callback; return { timer: true } })
+	t.mock.method(global, 'setTimeout', function (callback) {
+		retry = callback
+		return { timer: true }
+	})
 	const instance = {
 		config: { host: 'camera.test', interval: 10000 },
 		camera: { sessionId: '', _connecting: null },
 		reconnectTimer: null,
-		connectCamera() { throw new Error('A working session must not be replaced') },
+		connectCamera() {
+			throw new Error('A working session must not be replaced')
+		},
 	}
 	LumixInstance.prototype.scheduleReconnect.call(instance)
 	instance.camera.sessionId = 'working-session'
@@ -189,7 +221,6 @@ test('stale reconnect timer cannot replace an established session', function (t)
 })
 
 test('getstate errors do not reconnect or clear the session, and no-data is not success', async function () {
-	const LumixInstance = require('../src/main')
 	const client = new LumixCameraClient({ host: 'camera.test' })
 	client.sessionId = 'working-session'
 	let calls = 0
@@ -206,9 +237,15 @@ test('getstate errors do not reconnect or clear the session, and no-data is not 
 		consecutivePollErrors: 0,
 		updateStatus() {},
 		log() {},
-		reconnectAfterCritical() { return false },
-		stopAfterBusy() { return false },
-		scheduleReconnect() { throw new Error('Polling must not reconnect') },
+		reconnectAfterCritical() {
+			return false
+		},
+		stopAfterBusy() {
+			return false
+		},
+		scheduleReconnect() {
+			throw new Error('Polling must not reconnect')
+		},
 	}
 	await Promise.all([
 		LumixInstance.prototype.pollCameraState.call(instance),
@@ -228,15 +265,16 @@ test('critical replies invalidate the session for both commands and getstate wit
 			calls++
 			return { statusCode: 200, body: '<camrply><result>err_critical</result></camrply>' }
 		}
-		await assert.rejects(isPoll ? client.heartbeat() : client.command('mode=camcmd&value=video_recstart'),
-			(error) => error.cameraResult === 'err_critical')
+		await assert.rejects(
+			isPoll ? client.heartbeat() : client.command('mode=camcmd&value=video_recstart'),
+			(error) => error.cameraResult === 'err_critical',
+		)
 		assert.equal(client.sessionId, '')
 		assert.equal(calls, 1)
 	}
 })
 
 test('critical recovery reconnects immediately once and retires the old client', async function () {
-	const LumixInstance = require('../src/main')
 	const oldCamera = new LumixCameraClient({ host: 'camera.test' })
 	oldCamera.sessionId = 'old-session'
 	let reconnects = 0
@@ -244,9 +282,15 @@ test('critical recovery reconnects immediately once and retires the old client',
 	const instance = {
 		camera: oldCamera,
 		log() {},
-		stopPolling() { stops++ },
-		createCameraClient() { this.camera = new LumixCameraClient({ host: 'camera.test' }) },
-		connectCamera() { reconnects++ },
+		stopPolling() {
+			stops++
+		},
+		createCameraClient() {
+			this.camera = new LumixCameraClient({ host: 'camera.test' })
+		},
+		connectCamera() {
+			reconnects++
+		},
 	}
 	const error = Object.assign(new Error('critical'), { cameraResult: 'err_critical' })
 	assert.equal(LumixInstance.prototype.reconnectAfterCritical.call(instance, error, oldCamera), true)
@@ -292,7 +336,11 @@ test('connects, sends the session header, and retries an expired session', async
 	assert.equal(client.sessionId, 'session-1')
 	assert.equal(requests.filter((request) => request.url.includes('value=recmode')).length, 1)
 	await client.connect()
-	assert.equal(requests.filter((request) => request.url.includes('value=recmode')).length, 1, 'Established session does not repeat shooting-mode setup')
+	assert.equal(
+		requests.filter((request) => request.url.includes('value=recmode')).length,
+		1,
+		'Established session does not repeat shooting-mode setup',
+	)
 	assert.equal(cameraResult(await client.heartbeat()), 'ok')
 	const heartbeatRequest = requests.find(function (item) {
 		return item.url.indexOf('mode=getsetting&type=iso') !== -1
@@ -301,7 +349,11 @@ test('connects, sends the session header, and retries an expired session', async
 	assert.equal(heartbeatRequest.timeout, 8500)
 	await client.command('mode=camcmd&value=video_recstart')
 	assert.equal(client.sessionId, 'session-2')
-	assert.equal(requests.filter((request) => request.url.includes('value=recmode')).length, 2, 'New session establishes shooting mode again')
+	assert.equal(
+		requests.filter((request) => request.url.includes('value=recmode')).length,
+		2,
+		'New session establishes shooting mode again',
+	)
 
 	const commandRequests = requests.filter(function (item) {
 		return item.url.indexOf('video_recstart') !== -1
@@ -313,7 +365,9 @@ test('connects, sends the session header, and retries an expired session', async
 		['session-1', 'session-2'],
 	)
 	assert.ok(commandRequests.every((request) => request.timeout === 15000))
-	const handshakeRequests = requests.filter((request) => request.url === '/Lumix/Server0/ddd' || /type=(req_acc_g|req_acc_e|device_name)/.test(request.url))
+	const handshakeRequests = requests.filter(
+		(request) => request.url === '/Lumix/Server0/ddd' || /type=(req_acc_g|req_acc_e|device_name)/.test(request.url),
+	)
 	assert.ok(handshakeRequests.length >= 7)
 	assert.equal(requests.filter((request) => request.url === '/Lumix/Server0/ddd').length, 1)
 	assert.ok(handshakeRequests.every((request) => request.timeout === 30000))
@@ -331,7 +385,8 @@ test('failed pairing reuses complete discovery on retry, but host changes invali
 	client._request = async function (_port, path, _headers, timeout) {
 		requests.push({ path, host: this.host, timeout })
 		assert.equal(timeout, path.includes('value=recmode') ? 15000 : 30000)
-		if (path === '/Lumix/Server0/ddd') return { statusCode: 200, body: '<root><UDN>uuid:' + this.host + '</UDN></root>' }
+		if (path === '/Lumix/Server0/ddd')
+			return { statusCode: 200, body: '<root><UDN>uuid:' + this.host + '</UDN></root>' }
 		if (path.includes('req_acc_g')) return { statusCode: 200, body: 'ok' }
 		if (path.includes('req_acc_e')) return { statusCode: 200, body: 'ok,camera,remote,open,session' }
 		if (rejectName) {
@@ -382,7 +437,9 @@ test('record commands run alongside an in-flight poll without cancellation or se
 		requests.push(path)
 		if (signal) {
 			pollSignal = signal
-			return new Promise((resolve) => { finishPoll = resolve })
+			return new Promise((resolve) => {
+				finishPoll = resolve
+			})
 		}
 		return Promise.resolve({ statusCode: 200, body: '<camrply><result>ok</result></camrply>' })
 	}
@@ -396,10 +453,7 @@ test('record commands run alongside an in-flight poll without cancellation or se
 	assert.equal(cameraResult(await heartbeat), 'ok')
 	await recording
 	assert.equal(client.sessionId, 'existing-session')
-	assert.deepEqual(requests, [
-		'/cam.cgi?mode=getsetting&type=iso',
-		'/cam.cgi?mode=camcmd&value=video_recstart',
-	])
+	assert.deepEqual(requests, ['/cam.cgi?mode=getsetting&type=iso', '/cam.cgi?mode=camcmd&value=video_recstart'])
 })
 
 test('a poll timeout does not affect a concurrent command or reset its session', async function () {
@@ -408,7 +462,10 @@ test('a poll timeout does not affect a concurrent command or reset its session',
 	let rejectPoll
 	let commandSent = false
 	client._request = function (_port, _path, _headers, _timeout, signal) {
-		if (signal) return new Promise((_resolve, reject) => { rejectPoll = reject })
+		if (signal)
+			return new Promise((_resolve, reject) => {
+				rejectPoll = reject
+			})
 		commandSent = true
 		return Promise.resolve({ statusCode: 200, body: '<result>ok</result>' })
 	}
@@ -431,14 +488,21 @@ test('Start, Stop, and polls all send independently while Start is pending', asy
 	let finishStart
 	client._request = function (_port, path) {
 		requests.push(path)
-		if (path.includes('video_recstart')) return new Promise((resolve) => { finishStart = resolve })
+		if (path.includes('video_recstart'))
+			return new Promise((resolve) => {
+				finishStart = resolve
+			})
 		return Promise.resolve({ statusCode: 200, body: '<result>ok</result>' })
 	}
 	const start = client.command('mode=camcmd&value=video_recstart')
 	const stop = client.command('mode=camcmd&value=video_recstop')
 	await new Promise((resolve) => setImmediate(resolve))
 	assert.equal(cameraResult(await client.heartbeat()), 'ok')
-	assert.deepEqual(requests, ['/cam.cgi?mode=camcmd&value=video_recstart', '/cam.cgi?mode=camcmd&value=video_recstop', '/cam.cgi?mode=getsetting&type=iso'])
+	assert.deepEqual(requests, [
+		'/cam.cgi?mode=camcmd&value=video_recstart',
+		'/cam.cgi?mode=camcmd&value=video_recstop',
+		'/cam.cgi?mode=getsetting&type=iso',
+	])
 	await stop
 	finishStart({ statusCode: 200, body: '<result>ok</result>' })
 	await Promise.all([start, stop])
@@ -472,7 +536,9 @@ test('heartbeat sends only ISO with session and 8.5s timeout and excludes overla
 	let resolveSetting
 	client._request = async (_port, path, headers, timeout, signal) => {
 		requests.push({ path, headers, timeout, signal })
-		return new Promise((resolve) => { resolveSetting = resolve })
+		return new Promise((resolve) => {
+			resolveSetting = resolve
+		})
 	}
 	const pending = client.heartbeat()
 	while (!resolveSetting) await new Promise((resolve) => setImmediate(resolve))
@@ -527,7 +593,10 @@ test('duplicate recording commands are rejected without queuing, while Stop stay
 	let finishStart
 	client._request = function (_port, path) {
 		requests.push(path)
-		if (path.includes('video_recstart')) return new Promise((resolve) => { finishStart = resolve })
+		if (path.includes('video_recstart'))
+			return new Promise((resolve) => {
+				finishStart = resolve
+			})
 		return Promise.resolve({ statusCode: 200, body: '<result>ok</result>' })
 	}
 	const start = client.command('mode=camcmd&value=video_recstart')
@@ -540,23 +609,23 @@ test('duplicate recording commands are rejected without queuing, while Stop stay
 })
 
 test('three consecutive busy heartbeats latch a safety stop without further requests', async function () {
-		const client = new LumixCameraClient({ host: 'camera.test' })
-		client.sessionId = 'session'
-		let calls = 0
-		client._request = async function () {
-			calls++
-			return { statusCode: 200, body: '<result>err_busy</result>' }
-		}
-		for (let count = 1; count <= 3; count++) {
-			await assert.rejects(client.heartbeat(), (error) => error.cameraResult === 'err_busy')
-			assert.equal(client.safetyStopped, count === 3)
-			assert.equal(client._busyHeartbeats, count)
-		}
-		assert.equal(client.safetyStopped, true)
-		assert.equal(await client.heartbeat(), null)
-		await assert.rejects(client.command('mode=camcmd&value=video_recstop'), /disconnected/)
-		await assert.rejects(client.connect(), /disconnected/)
-		assert.equal(calls, 3)
+	const client = new LumixCameraClient({ host: 'camera.test' })
+	client.sessionId = 'session'
+	let calls = 0
+	client._request = async function () {
+		calls++
+		return { statusCode: 200, body: '<result>err_busy</result>' }
+	}
+	for (let count = 1; count <= 3; count++) {
+		await assert.rejects(client.heartbeat(), (error) => error.cameraResult === 'err_busy')
+		assert.equal(client.safetyStopped, count === 3)
+		assert.equal(client._busyHeartbeats, count)
+	}
+	assert.equal(client.safetyStopped, true)
+	assert.equal(await client.heartbeat(), null)
+	await assert.rejects(client.command('mode=camcmd&value=video_recstop'), /disconnected/)
+	await assert.rejects(client.connect(), /disconnected/)
+	assert.equal(calls, 3)
 })
 
 test('busy actions do not stop traffic or change the heartbeat busy streak', async function () {
@@ -604,7 +673,10 @@ test('late control replies cannot restore success after the heartbeat safety sto
 	client.sessionId = 'session'
 	let finish
 	client._request = async (_port, path) => {
-		if (path.includes('camcmd')) return new Promise((resolve) => { finish = resolve })
+		if (path.includes('camcmd'))
+			return new Promise((resolve) => {
+				finish = resolve
+			})
 		return { statusCode: 200, body: '<result>err_busy</result>' }
 	}
 	const command = client.command('mode=camcmd&value=video_recstart')
@@ -614,16 +686,19 @@ test('late control replies cannot restore success after the heartbeat safety sto
 })
 
 test('busy safety stop disables timers and prevents automatic reconnect', function () {
-	const LumixInstance = require('../src/main')
 	const camera = { safetyStopped: true }
 	let stops = 0
 	let logs = 0
 	const instance = {
 		camera,
-		stopPolling() { stops++ },
+		stopPolling() {
+			stops++
+		},
 		updateStatus() {},
 		checkFeedbacks() {},
-		log() { logs++ },
+		log() {
+			logs++
+		},
 	}
 	const error = Object.assign(new Error('busy'), { cameraResult: 'err_busy' })
 	camera.safetyStopped = false
@@ -636,4 +711,23 @@ test('busy safety stop disables timers and prevents automatic reconnect', functi
 	assert.equal(logs, 1)
 	LumixInstance.prototype.scheduleReconnect.call(instance)
 	assert.equal(instance.reconnectTimer, undefined)
+})
+
+test('older cameras without session support still take commands', async function () {
+	const requests = []
+	const client = new LumixCameraClient({ host: 'camera.test' })
+	client._request = async function (_port, path, headers) {
+		requests.push([path.replace('/cam.cgi?', ''), headers?.['X-SESSION_ID']])
+		if (path === '/Lumix/Server0/ddd') return { statusCode: 200, body: '<root><UDN>uuid:old</UDN></root>' }
+		if (path.includes('req_acc_g')) return { statusCode: 200, body: '<camrply><result>err_param</result></camrply>' }
+		return { statusCode: 200, body: '<camrply><result>ok</result></camrply>' }
+	}
+	await client.command('mode=camcmd&value=video_recstart')
+	await client.heartbeat()
+	assert.deepEqual(requests.slice(1), [
+		['mode=accctrl&type=req_acc_g', undefined],
+		['mode=camcmd&value=recmode', undefined],
+		['mode=camcmd&value=video_recstart', undefined],
+		['mode=getsetting&type=iso', undefined],
+	])
 })

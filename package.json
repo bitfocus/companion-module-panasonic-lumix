@@ -1,16 +1,8 @@
 {
 	"name": "panasonic-lumix",
-	"version": "1.1.0",
-	"keywords": [
-		"Camera"
-	],
-	"manufacturer": "Panasonic",
-	"product": [
-		"Lumix"
-	],
-	"shortname": "panasonic-lumix",
-	"description": "Companion module for Panasonic Lumix cameras",
+	"version": "2.0.0",
 	"main": "src/main.js",
+	"type": "module",
 	"scripts": {
 		"format": "prettier -w .",
 		"package": "companion-module-build",
@@ -27,16 +19,16 @@
 		"url": "git+https://github.com/bitfocus/companion-module-panasonic-lumix.git"
 	},
 	"engines": {
-		"node": "^22.20",
+		"node": "^26",
 		"yarn": "^4"
 	},
 	"dependencies": {
-		"@companion-module/base": "~2.0.4"
+		"@companion-module/base": "~2.2.2"
 	},
 	"devDependencies": {
-		"@companion-module/tools": "^3.1.0",
-		"prettier": "^3.8.3"
+		"@companion-module/tools": "^3.2.2",
+		"prettier": "^3.9.9"
 	},
 	"prettier": "@companion-module/tools/.prettierrc.json",
-	"packageManager": "yarn@4.17.0"
+	"packageManager": "yarn@4.18.1"
 }

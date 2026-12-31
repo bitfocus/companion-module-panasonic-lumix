@@ -1,6 +1,6 @@
-const { SETTINGS } = require('./settings')
+import { SETTINGS } from './settings.js'
 
-module.exports = function UpdateActions(self) {
+export function UpdateActions(self) {
 	// Each button press starts independently; return to Companion immediately.
 	function sendRecording(command, recordingState) {
 		const camera = self.camera

@@ -1,14 +1,14 @@
-const test = require('node:test')
-const assert = require('node:assert/strict')
-const { SETTINGS, parseMenuChoices, parseSettingValue, parseTelemetry, nextIsoChoice } = require('../src/settings')
-const LumixInstance = require('../src/main')
-const actions = require('../src/actions')
-const feedbacks = require('../src/feedbacks')
-const variables = require('../src/variables')
+import { test } from 'node:test'
+import LumixInstance from '../src/main.js'
+import assert from 'node:assert/strict'
+import { SETTINGS, parseMenuChoices, parseSettingValue, nextIsoChoice } from '../src/settings.js'
+import { UpdateActions as actions } from '../src/actions.js'
+import { UpdateFeedbacks as feedbacks } from '../src/feedbacks.js'
+import { UpdateVariableDefinitions as variables } from '../src/variables.js'
 
 function instance() {
 	const value = {
-		data: { telemetry: {}, settings: {}, settingChoices: {}, lastStateAt: 0 },
+		data: { settings: {}, settingChoices: {} },
 		camera: {},
 		values: {},
 		logs: [],
@@ -41,7 +41,6 @@ function instance() {
 		'readCameraSetting',
 		'readCameraInfo',
 		'fetchCameraInfo',
-		'updateCameraTelemetry',
 	])
 		value[name] = LumixInstance.prototype[name]
 	return value
@@ -74,29 +73,13 @@ test('client reset clears last-known settings and checks explicit Companion feed
 	const self = instance()
 	self.config = { host: 'camera.test' }
 	self.data.settings.iso = '800'
-	self.data.lastStateAt = Date.now()
 	self.checkFeedbacks = (...types) => {
 		assert.ok(types.length > 0)
-		assert.ok(types.includes('stateFresh'))
 	}
 	LumixInstance.prototype.createCameraClient.call(self)
 	assert.deepEqual(self.data.settings, {})
-	assert.equal(self.data.lastStateAt, 0)
 	assert.equal(self.values.setting_iso, 'Unknown')
 	assert.equal(self.commands.length, 0)
-})
-
-test('state telemetry preserves raw values and marks unavailable percentage and missing fields unknown', () => {
-	const data = parseTelemetry(
-		'<state><batt>4/5</batt><batt_per>-1</batt_per><video_remaincapacity>2361</video_remaincapacity><cammode>rec</cammode><sd_full>false</sd_full></state>',
-	)
-	assert.equal(data.battery_level, '4/5')
-	assert.equal(data.battery_percent, 'Unknown')
-	assert.equal(data.video_remaining, '2361')
-	assert.equal(data.camera_mode, 'rec')
-	assert.equal(data.card1_full, 'false')
-	assert.equal(data.card2_status, 'Unknown')
-	assert.equal(parseTelemetry('<batt_per>0</batt_per>').battery_percent, '0')
 })
 
 test('ISO stepping sorts choices numerically, excludes Auto and never wraps', () => {
@@ -341,8 +324,6 @@ test('ISO heartbeat updates only ISO and never treats ISO as camera state', asyn
 	await LumixInstance.prototype.pollCameraState.call(self)
 	assert.equal(self.values.setting_iso, '640')
 	assert.equal(self.values.setting_focal, undefined)
-	assert.equal(self.data.lastStateAt, 0)
-	assert.deepEqual(self.data.telemetry, {})
 	assert.equal(self.commands.length, 0)
 	self.stopAfterBusy = () => false
 	self.reconnectAfterCritical = () => false
@@ -350,27 +331,4 @@ test('ISO heartbeat updates only ISO and never treats ISO as camera state', asyn
 	await LumixInstance.prototype.pollCameraState.call(self)
 	assert.equal(self.values.setting_iso, 'Unknown')
 	assert.equal(self.consecutivePollErrors, 1)
-})
-
-test('feedbacks distinguish unknown data, battery scale, card states, and stale state', () => {
-	const self = instance()
-	feedbacks(self)
-	variables(self)
-	self.updateCameraTelemetry(
-		'<state><batt>1/5</batt><batt_per>-1</batt_per><cammode>rec</cammode><temperature>high</temperature><sd_full>true</sd_full></state>',
-	)
-	assert.equal(self.feedbacks.batteryLow.callback({ options: { scale: 'level', threshold: 1 } }), true)
-	assert.equal(self.feedbacks.batteryLow.callback({ options: { scale: 'percent', threshold: 20 } }), false)
-	assert.equal(self.feedbacks.cardStatus.callback({ options: { slot: '1', condition: 'full' } }), true)
-	assert.equal(self.feedbacks.cardStatus.callback({ options: { slot: '2', condition: 'full' } }), false)
-	assert.equal(self.feedbacks.cameraMode.callback({ options: { value: 'rec' } }), true)
-	assert.equal(self.feedbacks.stateFresh.callback({ options: { seconds: 15 } }), true)
-	self.data.lastStateAt -= 16000
-	assert.equal(self.feedbacks.stateFresh.callback({ options: { seconds: 15 } }), false)
-	self.data.lastStateAt = Date.now()
-	self.camera._closed = true
-	assert.equal(self.feedbacks.stateFresh.callback({ options: { seconds: 15 } }), false)
-	assert.ok(SETTINGS.every((setting) => self.variables['setting_' + setting.id]))
-	self.data.telemetry.battery_level = '-1/0'
-	assert.equal(self.feedbacks.batteryLow.callback({ options: { scale: 'level', threshold: 1 } }), false)
 })

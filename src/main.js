@@ -1,33 +1,26 @@
-const { InstanceBase, InstanceStatus, Regex } = require('@companion-module/base')
-const { LumixCameraClient } = require('./camera-client')
-const UpdateActions = require('./actions')
-const UpdateFeedbacks = require('./feedbacks')
-const UpdateVariableDefinitions = require('./variables')
-const UpgradeScripts = require('./upgrades')
-const {
-	SETTINGS,
-	STATE_FIELDS,
-	parseMenuChoices,
-	parseSettingValue,
-	parseTelemetry,
-	nextIsoChoice,
-} = require('./settings')
+import { InstanceBase, InstanceStatus } from '@companion-module/base'
+import { LumixCameraClient } from './camera-client.js'
+import { UpdateActions } from './actions.js'
+import { UpdateFeedbacks } from './feedbacks.js'
+import { UpdatePresets } from './presets.js'
+import { UpdateVariableDefinitions } from './variables.js'
+import { UpgradeScripts } from './upgrades.js'
+import { SETTINGS, parseMenuChoices, parseSettingValue, nextIsoChoice } from './settings.js'
 
-class LumixInstance extends InstanceBase {
+export { UpgradeScripts }
+
+export default class LumixInstance extends InstanceBase {
 	constructor(internal) {
 		super(internal)
 		this.camera = null
 		this.pollTimer = null
 		this.reconnectTimer = null
-		this.feedbackTimer = null
 		this.consecutivePollErrors = 0
 		this.data = {
 			recordingState: false,
 			cameraInfo: null,
-			telemetry: {},
 			settings: {},
 			settingChoices: {},
-			lastStateAt: 0,
 		}
 	}
 
@@ -35,14 +28,10 @@ class LumixInstance extends InstanceBase {
 		this.config = this.normalizeConfig(config)
 		this.updateDefinitions()
 		this.createCameraClient()
-		// Re-evaluate age locally; this timer never sends requests to the camera.
-		this.feedbackTimer = setInterval(() => this.checkFeedbacks('stateFresh'), 1000)
 		this.connectCamera()
 	}
 
 	async destroy() {
-		if (this.feedbackTimer) clearInterval(this.feedbackTimer)
-		this.feedbackTimer = null
 		this.stopPolling()
 		if (this.camera) this.camera.disconnect()
 		this.log('debug', 'Lumix module destroyed')
@@ -59,7 +48,7 @@ class LumixInstance extends InstanceBase {
 	normalizeConfig(config) {
 		return {
 			host: (config && config.host) || '',
-			// Start the new getstate test at 1s, without inheriting the old PA interval.
+			// The interval of version 1 had another purpose, so it isn't used
 			interval:
 				config && config.enableStatePolling !== undefined && config.interval !== undefined
 					? Number(config.interval)
@@ -74,37 +63,33 @@ class LumixInstance extends InstanceBase {
 	getConfigFields() {
 		return [
 			{
-				type: 'static-text',
-				id: 'info',
-				width: 12,
-				label: 'Information',
-				value: 'Controls Panasonic Lumix cameras over Wi-Fi, including the S5II and S5IIX session handshake.',
-			},
-			{
 				type: 'textinput',
 				id: 'host',
-				label: 'Camera IP',
+				label: 'Address of the camera',
 				width: 6,
-				regex: Regex.IP,
+				default: '',
+				minLength: 1,
 			},
 			{
 				type: 'textinput',
 				id: 'controllerName',
-				label: 'Controller Name',
+				label: 'Controller name',
+				description: 'Shown on the camera',
 				width: 6,
 				default: 'Bitfocus Companion',
 			},
 			{
 				type: 'checkbox',
 				id: 'enableStatePolling',
-				label: 'Enable ISO Heartbeat (Session Maintenance Test)',
+				label: 'Keep the connection alive',
+				description: 'Reads the ISO value at the interval below. Without it, the camera may end the connection.',
 				width: 12,
 				default: true,
 			},
 			{
 				type: 'number',
 				id: 'interval',
-				label: 'Heartbeat Interval (ms)',
+				label: 'Keep-alive interval (ms)',
 				width: 6,
 				default: 1000,
 				min: 0,
@@ -113,7 +98,7 @@ class LumixInstance extends InstanceBase {
 			{
 				type: 'checkbox',
 				id: 'debug',
-				label: 'Log Every Camera Request and Response',
+				label: 'Log every camera request and response',
 				width: 6,
 				default: false,
 			},
@@ -124,6 +109,7 @@ class LumixInstance extends InstanceBase {
 		UpdateActions(this)
 		UpdateFeedbacks(this)
 		UpdateVariableDefinitions(this)
+		UpdatePresets(this)
 		this.setVariableValues({
 			recording_state: this.data.recordingState ? 'Recording' : 'Stopped',
 			camera_model: this.data.cameraInfo ? this.data.cameraInfo.modelName || '' : '',
@@ -131,21 +117,17 @@ class LumixInstance extends InstanceBase {
 	}
 
 	createCameraClient() {
-		this.data.telemetry = {}
 		this.data.settings = {}
 		this.data.settingChoices = {}
-		this.data.lastStateAt = 0
 		this.setVariableValues(
 			Object.fromEntries([
-				...Object.keys(STATE_FIELDS).map((id) => [id, 'Unknown']),
 				...SETTINGS.map((setting) => ['setting_' + setting.id, 'Unknown']),
-				['last_state_received', 'Unknown'],
 				['last_info_type', 'Unknown'],
 				['last_info_xml', ''],
 			]),
 		)
 		UpdateActions(this)
-		this.checkFeedbacks('batteryLow', 'cameraMode', 'temperature', 'cardStatus', 'stateFresh', 'settingValue')
+		this.checkFeedbacks('settingValue')
 		this.camera = new LumixCameraClient({
 			host: this.config.host,
 			controllerName: this.config.controllerName,
@@ -157,7 +139,7 @@ class LumixInstance extends InstanceBase {
 
 	async connectCamera() {
 		if (!this.config.host) {
-			this.updateStatus(InstanceStatus.BadConfig, 'Camera IP is required')
+			this.updateStatus(InstanceStatus.BadConfig, 'Enter the address of the camera')
 			return
 		}
 
@@ -176,10 +158,8 @@ class LumixInstance extends InstanceBase {
 			this.log(
 				'info',
 				this.config.enableStatePolling && this.config.interval > 0
-					? 'ISO-only session-maintenance test enabled; interval=' +
-							Math.max(1000, this.config.interval) +
-							'ms; getstate, PA and other automatic settings requests disabled'
-					: 'ISO heartbeat disabled; status reflects last successful request, not a live connection check',
+					? 'Reading ISO every ' + Math.max(1000, this.config.interval) + ' ms to keep the connection alive'
+					: 'Keep-alive is off; the status reflects the last request, not a live connection check',
 			)
 			await this.pollCameraState()
 			if (camera === this.camera && !camera.safetyStopped && !camera._closed) {
@@ -211,7 +191,6 @@ class LumixInstance extends InstanceBase {
 			InstanceStatus.ConnectionFailure,
 			'Camera busy: traffic stopped. Recover camera and restart module.',
 		)
-		this.checkFeedbacks('stateFresh')
 		if (!camera.busyWarningLogged) {
 			camera.busyWarningLogged = true
 			this.log(
@@ -315,16 +294,6 @@ class LumixInstance extends InstanceBase {
 			this.log(options.informational ? 'warn' : 'error', 'Camera command failed: ' + error.message)
 			throw error
 		}
-	}
-
-	updateCameraTelemetry(xml) {
-		this.data.telemetry = parseTelemetry(xml)
-		this.data.lastStateAt = Date.now()
-		this.setVariableValues({
-			...this.data.telemetry,
-			last_state_received: new Date(this.data.lastStateAt).toISOString(),
-		})
-		this.checkFeedbacks('batteryLow', 'cameraMode', 'temperature', 'cardStatus', 'stateFresh', 'settingValue')
 	}
 
 	async setCameraSetting(type, value) {
@@ -461,6 +430,3 @@ class LumixInstance extends InstanceBase {
 		this.checkFeedbacks('recordingState')
 	}
 }
-
-module.exports = LumixInstance
-module.exports.UpgradeScripts = UpgradeScripts
