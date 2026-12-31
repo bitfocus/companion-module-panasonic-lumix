@@ -1,71 +1,26 @@
-module.exports = {
-	setPresets: function (i) {
-		let self = i
-		let presets = []
+import { combineRgb } from '@companion-module/base'
 
-		const foregroundColor = self.rgb(255, 255, 255) // White
-		const backgroundColorRed = self.rgb(255, 0, 0) // Red
-		const backgroundColorGreen = self.rgb(0, 255, 0) // Green
-		const backgroundColorOrange = self.rgb(255, 102, 0) // Orange
+const White = combineRgb(255, 255, 255)
 
-		presets.push({
-			category: 'Recording',
-			label: 'Start Video Recording',
-			bank: {
-				style: 'text',
-				text: 'Start\\nRecording',
-				size: '14',
-				color: '16777215',
-				bgcolor: self.rgb(0, 0, 0),
-			},
-			actions: [
-				{
-					action: 'recordingStart'
-				}
-			],
+export function UpdatePresets(self) {
+	const presets = {}
+	for (const [actionId, name, state] of [
+		['recordingStart', 'Start', 'recording'],
+		['recordingStop', 'Stop', 'stopped'],
+	]) {
+		presets[actionId] = {
+			type: 'simple',
+			name: `${name} Video Recording`,
+			style: { text: `${name}\nRecording`, size: '14', color: White, bgcolor: combineRgb(0, 0, 0) },
+			steps: [{ down: [{ actionId, options: {} }], up: [] }],
 			feedbacks: [
 				{
-					type: 'recordingState',
-					options: {
-						option: '1',
-					},
-					style: {
-						color: foregroundColor,
-						bgcolor: backgroundColorRed,
-					}
-				}
-			]
-		})
-
-		presets.push({
-			category: 'Recording',
-			label: 'Stop Video Recording',
-			bank: {
-				style: 'text',
-				text: 'Stop\\nRecording',
-				size: '14',
-				color: '16777215',
-				bgcolor: self.rgb(0, 0, 0),
-			},
-			actions: [
-				{
-					action: 'recordingStop'
-				}
+					feedbackId: 'recordingState',
+					options: { state },
+					style: { color: White, bgcolor: combineRgb(255, 0, 0) },
+				},
 			],
-			feedbacks: [
-				{
-					type: 'recordingState',
-					options: {
-						option: '0',
-					},
-					style: {
-						color: foregroundColor,
-						bgcolor: backgroundColorRed,
-					}
-				}
-			]
-		})
-
-		return presets
+		}
 	}
+	self.setPresetDefinitions([{ id: 'recording', name: 'Recording', definitions: Object.keys(presets) }], presets)
 }

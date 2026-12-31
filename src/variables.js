@@ -1,27 +1,13 @@
-module.exports = {
-	// ##########################
-	// #### Define Variables ####
-	// ##########################
-	setVariables: function (i) {
-		let self = i
-		let variables = []
+import { SETTINGS } from './settings.js'
 
-		variables.push({ name: 'recording_state', label: 'Recording State' })
-
-		return variables
-	},
-
-	// #########################
-	// #### Check Variables ####
-	// #########################
-	checkVariables: function (i) {
-		let self = i;
-
-		try {
-			self.setVariable('recording_state', ( self.data.recordingState ? 'Recording' : 'Stopped'));
-		}
-		catch(error) {
-			self.log('error', 'Error parsing Variables from Camera: ' + String(error))
-		}
+export function UpdateVariableDefinitions(self) {
+	const definitions = {
+		recording_state: { name: 'Recording State' },
+		camera_model: { name: 'Camera Model' },
+		last_info_type: { name: 'Last Information Request' },
+		last_info_xml: { name: 'Last Information Reply XML (up to 4096 characters)' },
 	}
+	for (const setting of SETTINGS)
+		definitions['setting_' + setting.id] = { name: setting.name + ' (last read or accepted protocol value)' }
+	self.setVariableDefinitions(definitions)
 }
